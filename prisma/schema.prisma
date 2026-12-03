@@ -1,0 +1,532 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  CUSTOMER
+  ADMIN
+  KITCHEN_MANAGER
+  HEAD_BAKER
+  PICKUP_COORDINATOR
+  DELIVERY_DISPATCHER
+}
+
+enum AvailabilityStatus {
+  IN_STOCK
+  LOW_STOCK
+  SOLD_OUT
+  PRE_ORDER
+}
+
+enum FulfillmentType {
+  PICKUP
+  DELIVERY
+}
+
+enum OrderStatus {
+  NEW
+  ACCEPTED
+  PREPARING
+  READY
+  OUT_FOR_DELIVERY
+  COMPLETED
+  CANCELLED
+}
+
+enum PaymentStatus {
+  PENDING
+  AUTHORIZED
+  CAPTURED
+  FAILED
+  PARTIALLY_REFUNDED
+  REFUNDED
+}
+
+enum StockMovementType {
+  RESTOCK
+  ORDER_DEDUCTION
+  ORDER_RESTORE
+  SPOILAGE
+  MANUAL_ADJUSTMENT
+}
+
+enum DiscountType {
+  PERCENTAGE
+  FIXED_AMOUNT
+  FREE_DELIVERY
+}
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  passwordHash String
+  fullName     String
+  phone        String?
+  role         UserRole @default(CUSTOMER)
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  customerProfile CustomerProfile?
+  staffProfile    StaffProfile?
+  sessions        Session[]
+  passwordResets  PasswordResetToken[]
+
+  @@index([role])
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  userId    String
+  tokenHash String   @unique
+  expiresAt DateTime
+  ipAddress String?
+  userAgent String?
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
+}
+
+model PasswordResetToken {
+  id        String    @id @default(cuid())
+  userId    String
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model CustomerProfile {
+  id                  String          @id @default(cuid())
+  userId              String          @unique
+  preferredLocationId String?
+  dietaryNotes        String?
+  defaultFulfillment  FulfillmentType @default(PICKUP)
+  notifyOrderUpdates  Boolean         @default(true)
+  notifyPromotions    Boolean         @default(true)
+  notifyWeeklyMenu    Boolean         @default(false)
+  createdAt           DateTime        @default(now())
+  updatedAt           DateTime        @updatedAt
+
+  user              User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  preferredLocation BakeryLocation?   @relation(fields: [preferredLocationId], references: [id])
+  addresses         CustomerAddress[]
+  orders            Order[]
+}
+
+model CustomerAddress {
+  id           String  @id @default(cuid())
+  customerId   String
+  label        String
+  recipient    String
+  phone        String
+  streetLine1  String
+  streetLine2  String?
+  city         String
+  state        String
+  postalCode   String
+  instructions String?
+  isDefault    Boolean @default(false)
+
+  customer CustomerProfile @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@index([customerId])
+}
+
+model BakeryLocation {
+  id              String   @id @default(cuid())
+  slug            String   @unique
+  name            String
+  subtitle        String?
+  address         String
+  city            String
+  state           String
+  postalCode      String
+  phone           String
+  email           String
+  openingHours    Json
+  imageUrl        String?
+  highlights      String[]
+  isActive        Boolean  @default(true)
+  acceptsPickup   Boolean  @default(true)
+  acceptsDelivery Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  staffMembers     StaffProfile[]
+  locationProducts LocationProduct[]
+  deliveryZones    DeliveryZone[]
+  slots            FulfillmentSlot[]
+  orders           Order[]
+  preferredBy      CustomerProfile[]
+}
+
+model StaffProfile {
+  id         String  @id @default(cuid())
+  userId     String  @unique
+  locationId String
+  employeeId String  @unique
+  shiftLabel String?
+  isOnDuty   Boolean @default(true)
+
+  user     User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  location BakeryLocation @relation(fields: [locationId], references: [id])
+
+  @@index([locationId])
+}
+
+model DeliveryZone {
+  id                 String   @id @default(cuid())
+  locationId         String
+  name               String
+  postalCodes        String[]
+  deliveryFeeMinor   Int
+  freeThresholdMinor Int?
+  minOrderMinor      Int      @default(0)
+  estimatedMinutes   Int      @default(45)
+  isActive           Boolean  @default(true)
+
+  location BakeryLocation @relation(fields: [locationId], references: [id], onDelete: Cascade)
+
+  @@index([locationId, isActive])
+}
+
+model FulfillmentSlot {
+  id              String          @id @default(cuid())
+  locationId      String
+  fulfillmentType FulfillmentType
+  label           String
+  startHour       Int
+  endHour         Int
+  maxOrders       Int             @default(20)
+  isActive        Boolean         @default(true)
+
+  location BakeryLocation @relation(fields: [locationId], references: [id], onDelete: Cascade)
+  orders   Order[]
+
+  @@index([locationId, fulfillmentType, isActive])
+}
+
+model Category {
+  id          String    @id @default(cuid())
+  slug        String    @unique
+  name        String
+  description String?
+  sortOrder   Int       @default(0)
+  isActive    Boolean   @default(true)
+  products    Product[]
+}
+
+model MediaAsset {
+  id              String   @id @default(cuid())
+  storageProvider String   // "local" | "cloudinary"
+  storageKey      String   // relative path or Cloudinary public_id
+  url             String
+  mimeType        String?
+  bytes           Int?
+  createdAt       DateTime @default(now())
+}
+
+model Product {
+  id             String   @id @default(cuid())
+  slug           String   @unique
+  sku            String   @unique
+  name           String
+  subtitle       String?
+  description    String
+  categoryId     String
+  basePriceMinor Int
+  imageUrl       String
+  mediaAssetId   String?
+  weightOrSize   String?
+  ingredients    String[]
+  allergens      String[]
+  dietaryTags    String[]
+  bakeTime       String?
+  isFeatured     Boolean  @default(false)
+  isBestseller   Boolean  @default(false)
+  isFreshlyBaked Boolean  @default(false)
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  category         Category          @relation(fields: [categoryId], references: [id])
+  locationProducts LocationProduct[]
+  orderItems       OrderItem[]
+
+  @@index([categoryId, isActive])
+}
+
+model LocationProduct {
+  id                 String             @id @default(cuid())
+  locationId         String
+  productId          String
+  priceOverrideMinor Int?
+  stockQuantity      Int                @default(0)
+  lowStockThreshold  Int                @default(5)
+  availability       AvailabilityStatus @default(IN_STOCK)
+  isEnabled          Boolean            @default(true)
+  updatedAt          DateTime           @updatedAt
+
+  location  BakeryLocation  @relation(fields: [locationId], references: [id], onDelete: Cascade)
+  product   Product         @relation(fields: [productId], references: [id], onDelete: Cascade)
+  movements StockMovement[]
+
+  @@unique([locationId, productId])
+  @@index([locationId, availability])
+}
+
+model StockMovement {
+  id                String            @id @default(cuid())
+  locationProductId String
+  type              StockMovementType
+  quantityDelta     Int
+  previousStock     Int
+  newStock          Int
+  reason            String?
+  actorUserId       String?
+  referenceOrderId  String?
+  createdAt         DateTime          @default(now())
+
+  locationProduct LocationProduct @relation(fields: [locationProductId], references: [id], onDelete: Cascade)
+
+  @@index([locationProductId, createdAt])
+}
+
+model Order {
+  id                  String          @id @default(cuid())
+  orderNumber         String          @unique
+  customerId          String?
+  guestTrackingToken  String?         @unique
+  locationId          String
+  slotId              String?
+  promotionId         String?
+  fulfillmentType     FulfillmentType
+  status              OrderStatus     @default(NEW)
+  paymentStatus       PaymentStatus   @default(PENDING)
+
+  customerName        String
+  customerEmail       String
+  customerPhone       String
+  deliveryAddressSnap Json?
+  pickupCode          String?
+  specialInstructions String?
+  scheduledDate       String?
+  scheduledTime       String?
+  estimatedReadyLabel String?
+
+  subtotalMinor       Int
+  discountMinor       Int             @default(0)
+  deliveryFeeMinor    Int             @default(0)
+  taxMinor            Int             @default(0)
+  totalMinor          Int
+
+  assignedBakerId     String?
+  assignedDriverName  String?
+  expiresAt           DateTime?
+  createdAt           DateTime        @default(now())
+  updatedAt           DateTime        @updatedAt
+
+  customer      CustomerProfile?     @relation(fields: [customerId], references: [id])
+  location      BakeryLocation       @relation(fields: [locationId], references: [id])
+  slot          FulfillmentSlot?     @relation(fields: [slotId], references: [id])
+  promotion     Promotion?           @relation(fields: [promotionId], references: [id])
+  items         OrderItem[]
+  statusHistory OrderStatusHistory[]
+  payments      Payment[]
+  auditLogs     AuditLog[]
+
+  @@index([locationId, status, createdAt])
+  @@index([customerId, createdAt])
+  @@index([orderNumber])
+}
+
+model OrderItem {
+  id              String  @id @default(cuid())
+  orderId         String
+  productId       String
+  productNameSnap String
+  unitPriceMinor  Int
+  quantity        Int
+  lineTotalMinor  Int
+  notes           String?
+
+  order   Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id])
+
+  @@index([orderId])
+}
+
+model OrderStatusHistory {
+  id          String       @id @default(cuid())
+  orderId     String
+  fromStatus  OrderStatus?
+  toStatus    OrderStatus
+  actorUserId String?
+  actorRole   UserRole?
+  note        String?
+  createdAt   DateTime     @default(now())
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId, createdAt])
+}
+
+model AuditLog {
+  id          String   @id @default(cuid())
+  action      String   // e.g., "ORDER_BRANCH_OVERRIDE"
+  entityType  String   // e.g., "Order"
+  entityId    String
+  orderId     String?
+  actorUserId String?
+  actorRole   UserRole?
+  metadata    Json?
+  createdAt   DateTime @default(now())
+
+  order Order? @relation(fields: [orderId], references: [id], onDelete: SetNull)
+
+  @@index([entityType, entityId, createdAt])
+}
+
+model Payment {
+  id                String        @id @default(cuid())
+  orderId           String
+  provider          String        @default("LOCAL_DEV")
+  currency          String        @default("INR")
+  amountMinor       Int
+  status            PaymentStatus @default(PENDING)
+  razorpayOrderId   String?       @unique
+  razorpayPaymentId String?       @unique
+  razorpaySignature String?
+  idempotencyKey    String        @unique
+  rawPayload        Json?
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  order   Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  refunds Refund[]
+
+  @@index([orderId])
+}
+
+model Refund {
+  id               String   @id @default(cuid())
+  paymentId        String
+  razorpayRefundId String?  @unique
+  amountMinor      Int
+  reason           String
+  status           String
+  initiatedById    String?
+  createdAt        DateTime @default(now())
+
+  payment Payment @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+}
+
+model WebhookEvent {
+  id          String   @id @default(cuid())
+  provider    String   @default("RAZORPAY")
+  eventId     String   @unique
+  eventType   String
+  payload     Json
+  processedAt DateTime @default(now())
+}
+
+model Promotion {
+  id               String       @id @default(cuid())
+  code             String       @unique
+  title            String
+  description      String?
+  discountType     DiscountType
+  discountValue    Int
+  minOrderMinor    Int          @default(0)
+  maxDiscountMinor Int?
+  usageLimit            Int?
+  usageCount            Int          @default(0)
+  locationId            String?
+  applicableCategoryIds String[]
+  applicableProductIds  String[]
+  startsAt              DateTime
+  endsAt           DateTime
+  isActive         Boolean      @default(true)
+
+  orders Order[]
+
+  @@index([code, isActive])
+}
+
+model CmsBanner {
+  id        String  @id @default(cuid())
+  placement String
+  title     String
+  subtitle  String?
+  ctaLabel  String?
+  ctaHref   String?
+  imageUrl  String?
+  isActive  Boolean @default(true)
+  sortOrder Int     @default(0)
+}
+
+model CmsPageBlock {
+  id        String   @id @default(cuid())
+  pageSlug  String
+  blockKey  String
+  title     String
+  body      String
+  mediaUrl  String?
+  updatedAt DateTime @updatedAt
+
+  @@unique([pageSlug, blockKey])
+}
+
+model Testimonial {
+  id          String  @id @default(cuid())
+  authorName  String
+  authorRole  String?
+  quote       String
+  rating      Int     @default(5)
+  isPublished Boolean @default(true)
+  sortOrder   Int     @default(0)
+}
+
+model FaqItem {
+  id          String  @id @default(cuid())
+  category    String?
+  question    String
+  answer      String
+  isPublished Boolean @default(true)
+  sortOrder   Int     @default(0)
+}
+
+model ContactInquiry {
+  id         String   @id @default(cuid())
+  name       String
+  email      String
+  phone      String?
+  subject    String
+  message    String
+  locationId String?
+  status     String   @default("NEW")
+  createdAt  DateTime @default(now())
+}
+
+model NewsletterSubscriber {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  isSubscribed Boolean  @default(true)
+  subscribedAt DateTime @default(now())
+}
+
+model StoreSetting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt
+}
