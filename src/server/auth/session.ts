@@ -3,6 +3,7 @@ import { cookies } from "next/headers";
 import { SignJWT, jwtVerify } from "jose";
 import { prisma } from "@/server/db/prisma";
 import type { UserRole } from "@prisma/client";
+import { isDemoAuthMode } from "./demo-users";
 
 export const SESSION_COOKIE_NAME = "ch_session";
 
@@ -37,6 +38,31 @@ export interface SessionUser {
   employeeId: string | null;
   shiftLabel: string | null;
   isOnDuty: boolean;
+}
+
+export async function createDemoSessionCookie(params: {
+  user: SessionUser;
+  rememberMe?: boolean;
+}): Promise<{ cookieValue: string; expiresAt: Date }> {
+  const ttlDays = params.rememberMe ? Math.max(DEFAULT_TTL_DAYS, 14) : 1;
+  const expiresAt = new Date(Date.now() + ttlDays * 24 * 60 * 60 * 1000);
+
+  const jwt = await new SignJWT({
+    sub: params.user.id,
+    role: params.user.role,
+    email: params.user.email,
+    fullName: params.user.fullName,
+    phone: params.user.phone,
+    locationName: params.user.locationName,
+    shiftLabel: params.user.shiftLabel,
+    demo: true,
+  })
+    .setProtectedHeader({ alg: "HS256" })
+    .setIssuedAt()
+    .setExpirationTime(expiresAt)
+    .sign(getAuthSecret());
+
+  return { cookieValue: jwt, expiresAt };
 }
 
 export async function createSession(params: {
@@ -91,7 +117,7 @@ export async function setSessionCookie(
 export async function clearSessionCookie(): Promise<void> {
   const store = await cookies();
   const existing = store.get(SESSION_COOKIE_NAME)?.value;
-  if (existing) {
+  if (existing && !isDemoAuthMode()) {
     try {
       const { payload } = await jwtVerify(existing, getAuthSecret());
       if (typeof payload.jti === "string") {
@@ -100,7 +126,7 @@ export async function clearSessionCookie(): Promise<void> {
         });
       }
     } catch {
-      // Ignore invalid token on logout
+      // Ignore invalid token or DB errors on logout
     }
   }
   store.delete(SESSION_COOKIE_NAME);
@@ -115,7 +141,31 @@ export async function getCurrentUser(): Promise<SessionUser | null> {
 
   try {
     const { payload } = await jwtVerify(token, getAuthSecret());
-    if (typeof payload.jti !== "string" || typeof payload.sub !== "string") {
+    if (typeof payload.sub !== "string" || typeof payload.role !== "string") {
+      return null;
+    }
+
+    if (isDemoAuthMode() || payload.demo === true) {
+      const role = payload.role as UserRole;
+      return {
+        id: payload.sub,
+        email: String(payload.email || ""),
+        fullName: String(payload.fullName || "Demo User"),
+        phone: payload.phone ? String(payload.phone) : null,
+        role,
+        customerProfileId: role === "CUSTOMER" ? payload.sub : null,
+        staffProfileId:
+          role !== "CUSTOMER" && role !== "ADMIN" ? payload.sub : null,
+        locationId:
+          role !== "CUSTOMER" && role !== "ADMIN" ? "demo-loc-1" : null,
+        locationName: payload.locationName ? String(payload.locationName) : null,
+        employeeId: role !== "CUSTOMER" ? "DEMO" : null,
+        shiftLabel: payload.shiftLabel ? String(payload.shiftLabel) : null,
+        isOnDuty: true,
+      };
+    }
+
+    if (typeof payload.jti !== "string") {
       return null;
     }
 

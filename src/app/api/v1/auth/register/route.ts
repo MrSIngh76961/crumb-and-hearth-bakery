@@ -2,7 +2,12 @@ import { NextRequest } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/server/db/prisma";
 import { hashPassword } from "@/server/auth/password";
-import { createSession, setSessionCookie } from "@/server/auth/session";
+import {
+  createDemoSessionCookie,
+  createSession,
+  setSessionCookie,
+} from "@/server/auth/session";
+import { isDemoAuthMode } from "@/server/auth/demo-users";
 import { ApiError, handleApiError, ok } from "@/server/http";
 
 const registerSchema = z.object({
@@ -15,6 +20,30 @@ const registerSchema = z.object({
 export async function POST(req: NextRequest) {
   try {
     const body = registerSchema.parse(await req.json());
+
+    if (isDemoAuthMode()) {
+      const demoId = `demo-cust-${Date.now()}`;
+      const demoUser = {
+        id: demoId,
+        email: body.email,
+        fullName: body.fullName,
+        phone: body.phone ?? null,
+        role: "CUSTOMER" as const,
+        customerProfileId: demoId,
+        staffProfileId: null,
+        locationId: null,
+        locationName: null,
+        employeeId: null,
+        shiftLabel: null,
+        isOnDuty: false,
+      };
+      const { cookieValue, expiresAt } = await createDemoSessionCookie({
+        user: demoUser,
+        rememberMe: true,
+      });
+      await setSessionCookie(cookieValue, expiresAt);
+      return ok({ user: demoUser, demoMode: true }, 201);
+    }
 
     const existing = await prisma.user.findUnique({
       where: { email: body.email },

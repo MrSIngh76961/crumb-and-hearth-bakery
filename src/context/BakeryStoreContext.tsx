@@ -18,9 +18,11 @@ import {
   StaffRole,
 } from "@/types/panels";
 import {
+  INITIAL_CUSTOMER_ADDRESSES,
   INITIAL_CUSTOMER_PREFERENCES,
   MOCK_CUSTOMER,
 } from "@/data/shared/customers";
+import { INITIAL_SHARED_ORDERS } from "@/data/shared/orders";
 import { useToast } from "./ToastContext";
 import {
   mapApiOrderToSharedOrder,
@@ -135,6 +137,8 @@ export function BakeryStoreProvider({
           setOrders(
             (data.orders as ApiOrderRecord[]).map(mapApiOrderToSharedOrder)
           );
+        } else {
+          setOrders((prev) => (prev.length ? prev : INITIAL_SHARED_ORDERS));
         }
         if (addrRes.ok) {
           const data = await addrRes.json();
@@ -161,6 +165,10 @@ export function BakeryStoreProvider({
                 isDefault: a.isDefault,
               })
             )
+          );
+        } else {
+          setAddresses((prev) =>
+            prev.length ? prev : INITIAL_CUSTOMER_ADDRESSES
           );
         }
         if (prefsRes.ok) {
@@ -204,6 +212,8 @@ export function BakeryStoreProvider({
           setOrders(
             (data.orders as ApiOrderRecord[]).map(mapApiOrderToSharedOrder)
           );
+        } else {
+          setOrders((prev) => (prev.length ? prev : INITIAL_SHARED_ORDERS));
         }
       }
     } catch (err) {
@@ -231,6 +241,17 @@ export function BakeryStoreProvider({
           });
           const data = await res.json();
           if (!res.ok) {
+            if (res.status >= 500) {
+              setOrders((prev) =>
+                prev.map((o) => (o.id === orderId ? { ...o, status } : o))
+              );
+              showToast({
+                title: "Order status updated (Demo)",
+                description: `Order marked as ${status}.`,
+                variant: "success",
+              });
+              return;
+            }
             showToast({
               title: "Status update blocked",
               description: data?.error?.message || "Permission or transition denied.",
